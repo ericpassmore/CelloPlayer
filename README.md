@@ -36,6 +36,10 @@ If you have the two-measure `Clef Check.pdf` development sample, you can pass it
   '/path/to/Clef Check.pdf' '/Applications/Audiveris.app/Contents/MacOS/Audiveris'
 ```
 
+## Linux scan service
+
+The [scan service](service/README.md) accepts PDF uploads, runs Audiveris in the background, and returns a ticket a client can check manually. Its result contains MusicXML and the measure coordinates for the original PDF.
+
 ## Engraving engine
 
 The app bundles the unmodified offline Verovio 6.4.1 browser toolkit. The license texts, corresponding source, and replacement instructions are in [`Resources/Notation/VEROVIO-NOTICE.txt`](Resources/Notation/VEROVIO-NOTICE.txt).
