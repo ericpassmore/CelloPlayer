@@ -1,0 +1,9 @@
+This app uses Verovio 6.4.1 to engrave musical notation. Copyright RISM Digital and the Verovio contributors. Verovio is distributed under the GNU Lesser General Public License, version 3. See COPYING.LESSER and COPYING in this directory.
+
+Unmodified browser WebAssembly bundle: https://www.verovio.org/javascript/6.4.1/verovio-toolkit-wasm.js
+SHA-256: 682b0917fa3b1a4977ed69cc19615816c21a95a71334be261e64d0aa5fa8a584
+Corresponding source: https://github.com/rism-digital/verovio/tree/version-6.4.1
+Source archive: https://github.com/rism-digital/verovio/archive/refs/tags/version-6.4.1.tar.gz
+Build instructions: https://book.verovio.org/installing-or-building-from-sources/javascript-and-webassembly.html
+
+You may replace verovio-toolkit-wasm.js with a compatible build and rebuild the app using build.sh. The app loads the separate JavaScript file at runtime. Cello Player's license does not restrict modifying Verovio or debugging modifications to it.

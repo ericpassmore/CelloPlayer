@@ -1,0 +1,28 @@
+*.app/
+.DS_Store
+
+# Local environments and build output
+.env
+.env.*
+*.env
+*.env.*
+!development.env
+node_modules/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+dist/
+build/
+bin/
+out/
+target/
+
+# Compiled and cached files
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.class

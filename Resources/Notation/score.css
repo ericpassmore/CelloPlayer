@@ -1,0 +1,24 @@
+:root {
+    font: 13px -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #edeae3;
+    color: #27231d;
+}
+
+body { margin: 0; padding: 12px; }
+main { min-width: 0; }
+.page {
+    margin: 0 0 10px;
+    border: 1px solid #d4d0c8;
+    border-radius: 5px;
+    background: #fffdf7;
+    overflow: hidden;
+}
+.page > svg { display: block; width: 100%; height: auto; user-select: none; -webkit-touch-callout: none; }
+#status { padding: 12px; }
+footer { color: #605950; text-align: center; font-size: 11px; padding: 6px; }
+.measure.playable, .editable-event { cursor: pointer; }
+.measure-area { fill: transparent; pointer-events: all; }
+.measure.playable:hover > .measure-area { fill: #1469b21a; }
+.measure-area:focus-visible { fill: #1469b226; stroke: #1469b2; stroke-width: 13; }
+.editable-event:hover, .editable-event:focus-visible { color: #0862a9; }
+.measure.current > .measure-area { fill: #0871cc2b; stroke: #0862a9; stroke-width: 14; }
