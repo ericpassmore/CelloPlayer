@@ -168,9 +168,94 @@ try verifyCorrections(score)
 try verifyChordsAndVoices()
 print("PASS: correct pitch and timing, insert on both sides, delete, reopen edits, preserve chords and other voices, and play corrected audio")
 
+func verifyPDFStore(original: Score) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("CelloPlayer-PDF-test-\(UUID())")
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: directory) }
+    let pdf = directory.appendingPathComponent("original.pdf")
+    let renamed = directory.appendingPathComponent("same bytes.pdf")
+    let bytes = Data("abc".utf8)
+    try bytes.write(to: pdf)
+    try files.copyItem(at: pdf, to: renamed)
+    let signature = try PDFSignature(url: pdf)
+    let renamedSignature = try PDFSignature(url: renamed)
+    precondition(signature.value == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    precondition(signature == renamedSignature)
+
+    let cache = directory.appendingPathComponent("scores")
+    let current = PDFScoreStore(directory: cache)
+    let reopened = PDFScoreStore(directory: cache)
+    let noEntry = try current.load(signature, source: pdf)
+    precondition(noEntry == nil)
+    let movements = [
+        Movement(id: 0, name: "Movement 1", score: original, measureRegions: [PDFMeasureRegion(
+            pageIndex: 0, bounds: CGRect(x: 0.1, y: 0.3, width: 0.25, height: 0.1)), nil]),
+        Movement(id: 1, name: "Movement 2", score: original, measureRegions: [])
+    ]
+    let previousScan = try current.saveScan(movements, signature: signature, source: pdf)
+    precondition(previousScan == nil)
+    let pitch = EditablePitch(step: .d, alteration: 0, octave: 2)
+    let correction = try original.editing(.replace(EventValue(pitch: pitch, length: nil)), in: original.parts[0].id,
+                                          at: EventLocation(measure: 0, event: 0))
+    try current.saveCorrection(correction, replacing: original, for: 0, signature: signature)
+    try reopened.saveCorrection(correction, replacing: original, for: 1, signature: signature)
+    do {
+        try current.saveCorrection(original, replacing: original, for: 0, signature: signature)
+        preconditionFailure("A stale editor overwrote the same movement")
+    } catch let error as PlayerError {
+        precondition(error.localizedDescription.contains("newer saved corrections"))
+    }
+    let warm = try Recognition.open(renamed, using: nil, store: reopened)
+    precondition(warm.savedPDF == signature && warm.saveWarning == nil)
+    precondition(warm.movements.map { $0.score.musicXML } == [correction.musicXML, correction.musicXML])
+    precondition(warm.movements[0].measureRegions == movements[0].measureRegions)
+    let rescan = try current.saveScan(movements, signature: signature, source: pdf)
+    precondition(rescan?[0].score.musicXML == correction.musicXML)
+    try reopened.saveCorrection(original, replacing: correction, for: 0, signature: signature)
+    let undone = try Recognition.open(pdf, using: nil, store: current)
+    precondition(undone.movements.map { $0.score.musicXML } == [original.musicXML, correction.musicXML])
+
+    try Data("abc changed".utf8).write(to: renamed)
+    let changedSignature = try PDFSignature(url: renamed)
+    precondition(changedSignature != signature)
+    do {
+        _ = try Recognition.open(renamed, using: nil, store: reopened)
+        preconditionFailure("Different PDF contents used the previous scan")
+    } catch let error as PlayerError {
+        precondition(error.localizedDescription.contains("Audiveris is needed"))
+    }
+
+    let record = cache.appendingPathComponent(signature.value + ".json")
+    let corrupted = Data("unreadable record".utf8)
+    try corrupted.write(to: record)
+    do {
+        _ = try current.saveScan(movements, signature: signature, source: pdf)
+        preconditionFailure("An unreadable score file was overwritten by a new scan")
+    } catch is DecodingError {
+        let kept = try Data(contentsOf: record)
+        precondition(kept == corrupted)
+    }
+    do {
+        _ = try Recognition.open(pdf, using: nil, store: reopened)
+        preconditionFailure("An unreadable score file was treated as a cache hit")
+    } catch let error as PlayerError {
+        precondition(error.localizedDescription.contains("saved score couldn’t be read"))
+    }
+    print("PASS: SHA-256 identity, warm opens without Audiveris, isolated movement writes, persistent undo, stale-write checks, and preserved unreadable files")
+}
+try verifyPDFStore(original: score)
+
 if args.count >= 4 {
     let engine = URL(fileURLWithPath: args[3])
-    let movements = try Recognition.read(URL(fileURLWithPath: args[2]), using: engine)
+    let pdf = URL(fileURLWithPath: args[2])
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CelloPlayer-PDF-integration-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let cache = directory.appendingPathComponent("scores")
+    let store = PDFScoreStore(directory: cache)
+    let cold = try Recognition.open(pdf, using: engine, store: store)
+    let movements = cold.movements
     precondition(movements.count == 1)
     let demo = movements[0].score.parts[0]
     let regions = movements[0].measureRegions.compactMap { $0 }
@@ -195,13 +280,22 @@ if args.count >= 4 {
     print("PASS: PDF to audio, bass fourth line F3 and tenor fourth line C4, and both measure bounds on the PDF")
     let correctedPitch = EditablePitch(step: .c, alteration: 1, octave: 3)
     let correctedLength = NotatedLength(type: .quarter, dots: 1)
-    let correctedPDF = try movements[0].score.editing(.replace(EventValue(pitch: correctedPitch, length: correctedLength)),
-                                                     in: demo.id, at: EventLocation(measure: 0, event: 0)).parts[0]
+    let correction = try movements[0].score.editing(.replace(EventValue(pitch: correctedPitch, length: correctedLength)),
+                                                    in: demo.id, at: EventLocation(measure: 0, event: 0))
+    guard let signature = cold.savedPDF else { fatalError("Audiveris scan was never saved") }
+    try store.saveCorrection(correction, replacing: movements[0].score, for: movements[0].id, signature: signature)
+    let renamed = directory.appendingPathComponent("Moved Clef Check.pdf")
+    try FileManager.default.copyItem(at: pdf, to: renamed)
+    let warm = try Recognition.open(renamed, using: nil, store: PDFScoreStore(directory: cache))
+    precondition(warm.savedPDF == signature && warm.movements[0].name == "Moved Clef Check")
+    precondition(warm.movements[0].score.musicXML == correction.musicXML)
+    precondition(warm.movements[0].measureRegions == movements[0].measureRegions)
+    let correctedPDF = warm.movements[0].score.parts[0]
     precondition(correctedPDF.notes[0].midi == 49 && correctedPDF.notes[0].end == 1.5)
     precondition(correctedPDF.notes[1].beat == 1.5 && correctedPDF.startBeat(forMeasure: 1) == 4.5)
     let correctedPDFWAV = try Synth.wave(part: correctedPDF, bpm: 120)
     let correctedPDFPlayer = try AVAudioPlayer(data: correctedPDFWAV)
     precondition(correctedPDFPlayer.duration == 4.25)
     precondition(abs(frequency(samples(in: correctedPDFWAV), from: 0.07, to: 0.67) - 138.591315) < 0.05)
-    print("PASS: PDF correction changes the scanned pitch and the timing of the following bar")
+    print("PASS: a renamed PDF reopened without Audiveris and kept its corrected pitch, timing, and PDF measure bounds")
 }

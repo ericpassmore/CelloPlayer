@@ -8,9 +8,15 @@ struct Movement: Identifiable {
     let measureRegions: [PDFMeasureRegion?]
 }
 
-struct PDFMeasureRegion: Equatable {
+struct PDFMeasureRegion: Codable, Equatable {
     let pageIndex: Int
     let bounds: CGRect
+}
+
+struct OpenedScore {
+    let movements: [Movement]
+    let savedPDF: PDFSignature?
+    let saveWarning: String?
 }
 
 enum Recognition {
@@ -33,7 +39,38 @@ enum Recognition {
         return candidates.compactMap { $0 }.compactMap(executable(in:)).first
     }
 
-    static func read(_ url: URL, using engine: URL?) throws -> [Movement] {
+    static func open(_ url: URL, using engine: URL?, store: PDFScoreStore = .local) throws -> OpenedScore {
+        guard url.pathExtension.lowercased() == "pdf" else {
+            return OpenedScore(movements: try read(url, using: engine), savedPDF: nil, saveWarning: nil)
+        }
+        let signature = try PDFSignature(url: url)
+        var savedScoreUnreadable = false
+        do {
+            if let cached = try store.load(signature, source: url) {
+                return OpenedScore(movements: cached, savedPDF: signature, saveWarning: nil)
+            }
+        } catch {
+            if engine == nil {
+                throw PlayerError("The saved score couldn’t be read. Audiveris is needed to scan the PDF again.")
+            }
+            savedScoreUnreadable = true
+        }
+
+        let scanned = try read(url, using: engine, expectedPDF: signature)
+        if savedScoreUnreadable {
+            return OpenedScore(movements: scanned, savedPDF: nil, saveWarning:
+                "The saved score couldn’t be read. This scan is open for this session. Use Save Corrected MusicXML to keep any edits.")
+        }
+        do {
+            let saved = try store.saveScan(scanned, signature: signature, source: url)
+            return OpenedScore(movements: saved ?? scanned, savedPDF: signature, saveWarning: nil)
+        } catch {
+            return OpenedScore(movements: scanned, savedPDF: nil, saveWarning:
+                "The scan couldn’t be saved locally. Use Save Corrected MusicXML to keep any edits.")
+        }
+    }
+
+    static func read(_ url: URL, using engine: URL?, expectedPDF: PDFSignature? = nil) throws -> [Movement] {
         if url.pathExtension.lowercased() != "pdf" {
             return [Movement(id: 0, name: url.deletingPathExtension().lastPathComponent, score: try Score(url: url), measureRegions: [])]
         }
@@ -46,6 +83,9 @@ enum Recognition {
         defer { try? files.removeItem(at: folder) }
         let localPDF = folder.appendingPathComponent("Score.pdf")
         try files.copyItem(at: url, to: localPDF)
+        if let expectedPDF, try PDFSignature(url: localPDF) != expectedPDF {
+            throw PlayerError("The PDF changed while it was opening. Try opening it again.")
+        }
         let output = folder.appendingPathComponent("Export", isDirectory: true)
         try files.createDirectory(at: output, withIntermediateDirectories: true)
         let log = folder.appendingPathComponent("engine.log")

@@ -52,6 +52,8 @@ struct PlayerView: View {
     @State private var notationRevision = 0
     @State private var previousScores = [Int: Score]()
     @State private var savedScores = [Int: Data]()
+    @State private var savedPDF: PDFSignature?
+    @State private var pdfSaveWarning: String?
     @State private var movementID = 0
     @State private var partID = ""
     @State private var transcriptionPage: TranscriptionPage = .score
@@ -209,6 +211,10 @@ struct PlayerView: View {
                      : "Click a measure to play from there.")
                     .font(.callout).foregroundStyle(.secondary)
                 signatureSummary(part)
+                if let pdfSaveWarning {
+                    Label(pdfSaveWarning, systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 ForEach(part.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.secondary)
@@ -340,6 +346,8 @@ struct PlayerView: View {
         resetPlayback()
         previousScores = [:]
         savedScores = [:]
+        savedPDF = nil
+        pdfSaveWarning = nil
         source = url
         movements = []
         transcriptionPage = .score
@@ -350,10 +358,12 @@ struct PlayerView: View {
         Task {
             defer { isLoading = false }
             do {
-                let results = try await Task.detached(priority: .userInitiated) { try Recognition.read(url, using: engine) }.value
-                movements = results
-                savedScores = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0.score.musicXML) })
-                if let first = results.first {
+                let opened = try await Task.detached(priority: .userInitiated) { try Recognition.open(url, using: engine) }.value
+                movements = opened.movements
+                savedPDF = opened.savedPDF
+                pdfSaveWarning = opened.saveWarning
+                savedScores = Dictionary(uniqueKeysWithValues: opened.movements.map { ($0.id, $0.score.musicXML) })
+                if let first = opened.movements.first {
                     movementID = first.id
                     selectPart(in: first)
                 }
@@ -399,8 +409,19 @@ struct PlayerView: View {
         }
         let revised = try movement.score.editing(edit, in: partID, at: selection.location)
         guard revised.musicXML != movement.score.musicXML else { return }
+        try savePDFCorrection(revised, replacing: movement)
         previousScores[movement.id] = movement.score
         install(revised, for: movement, auditionFrom: selection.location.measure)
+    }
+
+    private func savePDFCorrection(_ score: Score, replacing movement: Movement) throws {
+        guard let savedPDF else { return }
+        do {
+            try PDFScoreStore.local.saveCorrection(score, replacing: movement.score, for: movement.id, signature: savedPDF)
+            savedScores[movement.id] = score.musicXML
+        } catch {
+            throw PlayerError("Couldn’t save the PDF correction. \(error.localizedDescription)")
+        }
     }
 
     private func install(_ score: Score, for movement: Movement, auditionFrom measure: Int?) {
@@ -416,8 +437,14 @@ struct PlayerView: View {
     }
 
     private func undoCorrection() {
-        guard let movement, let previous = previousScores.removeValue(forKey: movement.id) else { return }
-        install(previous, for: movement, auditionFrom: highlightedMeasure)
+        guard let movement, let previous = previousScores[movement.id] else { return }
+        do {
+            try savePDFCorrection(previous, replacing: movement)
+            previousScores.removeValue(forKey: movement.id)
+            install(previous, for: movement, auditionFrom: highlightedMeasure)
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func saveCorrectedScore() {
